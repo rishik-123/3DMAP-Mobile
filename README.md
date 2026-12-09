@@ -27,7 +27,7 @@ flutter test
 flutter build apk --release --dart-define=API_BASE_URL=https://YOUR_BACKEND_HOST
 ```
 
-The unit test uses the actual bundled OSM extract. Run the device smoke test on a connected Android device/emulator with `flutter test integration_test/app_smoke_test.dart -d DEVICE_ID`.
+The unit tests use the actual bundled OSM extract. Run the device smoke test on a connected Android device/emulator with `flutter test integration_test/app_smoke_test.dart -d DEVICE_ID`. On Windows, the iOS Runner project cannot be generated/built; generate/build iOS from macOS with Xcode.
 
 ## Capabilities and boundaries
 
@@ -38,5 +38,5 @@ The unit test uses the actual bundled OSM extract. Run the device smoke test on 
 - **Interiors:** reads `GET /api/interiors` and `GET /api/interiors/:id/files/:name`. There is no upload/edit/delete UI in the mobile app.
 - **Offline:** bundled map and blockout render without network. Offline A* works only within its OSM extract. Previously loaded interior metadata and downloaded GLB models are cached; routes outside the extract and video streaming need a working backend/network.
 
-See [docs/MOBILE_ARCHITECTURE.md](docs/MOBILE_ARCHITECTURE.md) and [docs/MOBILE_SECURITY.md](docs/MOBILE_SECURITY.md).
+See [architecture](docs/MOBILE_ARCHITECTURE.md), [API contracts](docs/MOBILE_API.md), [offline behavior](docs/MOBILE_OFFLINE.md), [performance measurements](docs/MOBILE_PERFORMANCE.md), and [security review](docs/MOBILE_SECURITY.md).
 "# 3DMAP-Mobile" 

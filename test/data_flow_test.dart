@@ -61,6 +61,26 @@ void main() {
   );
 
   test(
+    'offline routing refuses a source outside the downloaded map area',
+    () async {
+      final destination = Place(
+        id: 'saifee-test',
+        name: 'Saifee Park',
+        category: 'Place',
+        point: const GeoPoint(19.11413, 72.875916),
+        isBuilding: false,
+      );
+      await expectLater(
+        RouteRepository(
+          map: map,
+          api: api,
+        ).route(const GeoPoint(19.205, 72.869), destination),
+        throwsA(isA<RouteUnavailableException>()),
+      );
+    },
+  );
+
+  test(
     'model metadata uses the checksum for the served GLB, not source upload',
     () {
       final record = InteriorRecord.fromJson({

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
 import 'core/network/api_client.dart';
@@ -10,6 +12,7 @@ import 'features/interiors/interiors_screen.dart';
 import 'features/map/park_map.dart';
 import 'features/model/model_screen.dart';
 import 'features/navigation/navigation_screen.dart';
+import 'features/shared/startup_failure_view.dart';
 
 void main() => runApp(const SaifeeParkApp());
 
@@ -47,7 +50,7 @@ class _BootstrapState extends State<_Bootstrap> {
     future: _map,
     builder: (context, snapshot) {
       if (snapshot.hasError)
-        return _StartupFailure(error: snapshot.error.toString());
+        return StartupFailureView(message: snapshot.error.toString());
       if (!snapshot.hasData)
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       return _AppShell(
@@ -57,23 +60,6 @@ class _BootstrapState extends State<_Bootstrap> {
         interiors: _interiors,
       );
     },
-  );
-}
-
-class _StartupFailure extends StatelessWidget {
-  const _StartupFailure({required this.error});
-  final String error;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(
-          'The bundled map could not be loaded.\n$error',
-          textAlign: TextAlign.center,
-        ),
-      ),
-    ),
   );
 }
 
@@ -96,10 +82,53 @@ class _AppShellState extends State<_AppShell> {
   int _tab = 0;
   final Set<int> _visitedTabs = {0};
   Place? _destination;
+  bool _backendOnline = false;
+  bool _statusCheckInFlight = false;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   late final RouteRepository _routes = RouteRepository(
     map: widget.map,
     api: widget.api,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshBackendStatus();
+    _connectivitySubscription = Connectivity().onConnectivityChanged.listen((
+      results,
+    ) {
+      if (results.any((result) => result != ConnectivityResult.none)) {
+        _refreshBackendStatus();
+      } else if (mounted) {
+        setState(() => _backendOnline = false);
+      }
+    });
+  }
+
+  Future<void> _refreshBackendStatus() async {
+    if (_statusCheckInFlight) return;
+    _statusCheckInFlight = true;
+    try {
+      var online = false;
+      try {
+        online = widget.api.configured && await widget.api.health();
+      } catch (_) {
+        online = false;
+      }
+      final justConnected = online && !_backendOnline;
+      if (!mounted) return;
+      setState(() => _backendOnline = online);
+      if (justConnected) await widget.interiors.list(refresh: true);
+    } finally {
+      _statusCheckInFlight = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _connectivitySubscription?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -131,8 +160,12 @@ class _AppShellState extends State<_AppShell> {
             onPressed: _choosePlace,
           ),
           IconButton(
-            tooltip: 'Backend status',
-            icon: const Icon(Icons.cloud_outlined),
+            tooltip: _backendOnline ? 'Backend online' : 'Backend offline',
+            icon: Icon(
+              _backendOnline
+                  ? Icons.cloud_done_outlined
+                  : Icons.cloud_off_outlined,
+            ),
             onPressed: _showBackendStatus,
           ),
         ],
@@ -188,8 +221,14 @@ class _AppShellState extends State<_AppShell> {
   }
 
   Future<void> _showBackendStatus() async {
-    final configured = widget.api.configured;
-    final online = configured && await widget.api.health();
+    await _refreshBackendStatus();
+    bool configured;
+    try {
+      configured = widget.api.configured;
+    } catch (_) {
+      configured = false;
+    }
+    final online = _backendOnline;
     if (!mounted) return;
     showDialog<void>(
       context: context,

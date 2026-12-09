@@ -15,6 +15,8 @@
 
 Source review of `server/api.mjs` shows interior upload/import/update/delete endpoints are not protected by user authentication. CORS rules do not authenticate a native mobile app. The mobile app omits those controls, but a person can still call public server endpoints directly if the deployed backend exposes them. Add server-side authentication/authorization and deployment-level request limits before enabling public write access. Keep `GRAPHHOPPER_API_KEY` in server environment settings, rotate any key that was posted or committed, and do not put it in app configuration.
 
+The server has a CORS allowlist and a 30-requests-per-minute-per-IP limit for routing, plus upload validation and path checks. These controls do not replace authentication for writes. The source server currently adds `X-Content-Type-Options: nosniff`; production TLS/HSTS and a broader browser security-header policy need to be configured at the hosting proxy. Route-limit state is process-local. A dependency vulnerability audit was not run as part of this mobile implementation.
+
 The app makes network requests for route/interior features and accesses GPS/camera after the user starts guidance. Location and camera data are not uploaded by this client; the route request sends the start and destination coordinates to the configured backend.
 
 ## Remaining verification
