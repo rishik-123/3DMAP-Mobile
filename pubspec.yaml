@@ -10,17 +10,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  camera: ^0.12.2
-  connectivity_plus: ^7.0.0
-  crypto: ^3.0.7
-  convert: ^3.1.2
-  flutter_compass: ^0.8.1
   geolocator: ^14.2.0
-  http: ^1.6.0
-  interactive_3d: ^2.6.1
-  maplibre_gl: ^0.28.1
-  path_provider: ^2.1.5
-  video_player: ^2.10.1
+  permission_handler: ^13.1.1
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
 
 dev_dependencies:
   flutter_test:
@@ -33,4 +26,3 @@ flutter:
   uses-material-design: true
   assets:
     - public/data/saifee_park_osm.geojson
-    - public/models/Saifee_Park_Blockout_v2.glb

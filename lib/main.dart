@@ -1,391 +1,299 @@
 import 'dart:async';
-import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/material.dart';
 
-import 'core/network/api_client.dart';
-import 'core/storage/asset_cache.dart';
-import 'data/models/place.dart';
-import 'data/repositories/interior_repository.dart';
-import 'data/repositories/map_repository.dart';
-import 'data/repositories/route_repository.dart';
-import 'features/interiors/interiors_screen.dart';
-import 'features/map/park_map.dart';
-import 'features/model/model_screen.dart';
-import 'features/navigation/navigation_screen.dart';
-import 'features/shared/startup_failure_view.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart' as permissions;
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 void main() => runApp(const SaifeeParkApp());
 
 class SaifeeParkApp extends StatelessWidget {
   const SaifeeParkApp({super.key});
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Saifee Park 3D',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff087f73)),
-      useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: const Color(0xff020617),
+      colorScheme: const ColorScheme.dark(
+        primary: Color(0xff0284c7),
+        surface: Color(0xff0f172a),
+      ),
     ),
-    home: const _Bootstrap(),
+    home: const SaifeeParkWebApp(),
   );
 }
 
-class _Bootstrap extends StatefulWidget {
-  const _Bootstrap();
-  @override
-  State<_Bootstrap> createState() => _BootstrapState();
-}
-
-class _BootstrapState extends State<_Bootstrap> {
-  late final Future<MapData> _map = MapData.load();
-  late final ApiClient _api = ApiClient();
-  late final AssetCache _cache = AssetCache(_api);
-  late final InteriorRepository _interiors = InteriorRepository(
-    api: _api,
-    cache: _cache,
-  );
+class SaifeeParkWebApp extends StatefulWidget {
+  const SaifeeParkWebApp({super.key});
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<MapData>(
-    future: _map,
-    builder: (context, snapshot) {
-      if (snapshot.hasError)
-        return StartupFailureView(message: snapshot.error.toString());
-      if (!snapshot.hasData)
-        return const Scaffold(body: Center(child: CircularProgressIndicator()));
-      return _AppShell(
-        map: snapshot.data!,
-        api: _api,
-        cache: _cache,
-        interiors: _interiors,
-      );
-    },
-  );
+  State<SaifeeParkWebApp> createState() => _SaifeeParkWebAppState();
 }
 
-class _AppShell extends StatefulWidget {
-  const _AppShell({
-    required this.map,
-    required this.api,
-    required this.cache,
-    required this.interiors,
-  });
-  final MapData map;
-  final ApiClient api;
-  final AssetCache cache;
-  final InteriorRepository interiors;
-  @override
-  State<_AppShell> createState() => _AppShellState();
-}
+class _SaifeeParkWebAppState extends State<SaifeeParkWebApp> {
+  static final Uri _siteUri = Uri.parse('https://3-d-map-silk.vercel.app/');
 
-class _AppShellState extends State<_AppShell> {
-  int _tab = 0;
-  final Set<int> _visitedTabs = {0};
-  Place? _destination;
-  bool _backendOnline = false;
-  bool _statusCheckInFlight = false;
-  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
-  late final RouteRepository _routes = RouteRepository(
-    map: widget.map,
-    api: widget.api,
-  );
+  late final WebViewController _controller;
+  int _progress = 0;
+  String? _loadError;
 
   @override
   void initState() {
     super.initState();
-    _refreshBackendStatus();
-    _connectivitySubscription = Connectivity().onConnectivityChanged.listen((
-      results,
-    ) {
-      if (results.any((result) => result != ConnectivityResult.none)) {
-        _refreshBackendStatus();
-      } else if (mounted) {
-        setState(() => _backendOnline = false);
-      }
-    });
-  }
-
-  Future<void> _refreshBackendStatus() async {
-    if (_statusCheckInFlight) return;
-    _statusCheckInFlight = true;
-    try {
-      var online = false;
-      try {
-        online = widget.api.configured && await widget.api.health();
-      } catch (_) {
-        online = false;
-      }
-      final justConnected = online && !_backendOnline;
-      if (!mounted) return;
-      setState(() => _backendOnline = online);
-      if (justConnected) await widget.interiors.list(refresh: true);
-    } finally {
-      _statusCheckInFlight = false;
-    }
-  }
-
-  @override
-  void dispose() {
-    _connectivitySubscription?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pages = List<Widget>.generate(4, (index) {
-      if (!_visitedTabs.contains(index)) return const SizedBox.shrink();
-      return switch (index) {
-        0 => _MapPage(
-          map: widget.map,
-          destination: _destination,
-          onDestination: (p) => setState(() => _destination = p),
-        ),
-        1 => NavigationScreen(
-          map: widget.map,
-          routes: _routes,
-          destination: _destination,
-          onDestination: (p) => setState(() => _destination = p),
-        ),
-        2 => InteriorsScreen(repository: widget.interiors),
-        _ => const ModelScreen(),
-      };
-    });
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Saifee Park 3D'),
-        actions: [
-          IconButton(
-            tooltip: 'Search mapped places',
-            icon: const Icon(Icons.search),
-            onPressed: _choosePlace,
-          ),
-          IconButton(
-            tooltip: _backendOnline ? 'Backend online' : 'Backend offline',
-            icon: Icon(
-              _backendOnline
-                  ? Icons.cloud_done_outlined
-                  : Icons.cloud_off_outlined,
+    _controller =
+        WebViewController(onPermissionRequest: _handleWebPermissionRequest)
+          ..setJavaScriptMode(JavaScriptMode.unrestricted)
+          ..setBackgroundColor(const Color(0xff020617))
+          ..setNavigationDelegate(
+            NavigationDelegate(
+              onProgress: (progress) {
+                if (!mounted) return;
+                setState(() => _progress = progress);
+              },
+              onPageStarted: (_) {
+                if (!mounted) return;
+                setState(() {
+                  _loadError = null;
+                  _progress = 0;
+                });
+              },
+              onPageFinished: (_) {
+                if (!mounted) return;
+                setState(() => _progress = 100);
+                unawaited(_applyMobileWebFixes());
+              },
+              onWebResourceError: (error) {
+                if (error.isForMainFrame == false || !mounted) return;
+                setState(() => _loadError = error.description);
+              },
+              onNavigationRequest: (request) {
+                final uri = Uri.tryParse(request.url);
+                return uri != null &&
+                        uri.scheme == 'https' &&
+                        uri.host.toLowerCase() == _siteUri.host
+                    ? NavigationDecision.navigate
+                    : NavigationDecision.prevent;
+              },
             ),
-            onPressed: _showBackendStatus,
-          ),
-        ],
-      ),
-      body: IndexedStack(index: _tab, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (value) => setState(() {
-          _tab = value;
-          _visitedTabs.add(value);
-        }),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: 'Map',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.navigation_outlined),
-            selectedIcon: Icon(Icons.navigation),
-            label: 'GPS',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.meeting_room_outlined),
-            selectedIcon: Icon(Icons.meeting_room),
-            label: 'Interiors',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.view_in_ar_outlined),
-            selectedIcon: Icon(Icons.view_in_ar),
-            label: '3D Twin',
-          ),
-        ],
-      ),
-    );
+          );
+
+    unawaited(_initializeWebView());
   }
 
-  Future<void> _choosePlace() async {
-    final selected = await showSearch<Place?>(
-      context: context,
-      delegate: _PlaceSearch(widget.map.places),
-    );
-    if (selected != null && mounted) {
-      setState(() => _destination = selected);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Destination set to ${selected.name}. Open GPS to start navigation.',
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _showBackendStatus() async {
-    await _refreshBackendStatus();
-    bool configured;
+  Future<void> _initializeWebView() async {
     try {
-      configured = widget.api.configured;
+      await _configureAndroidPermissions();
     } catch (_) {
-      configured = false;
+      // Site browsing still works if this device has no Android WebView
+      // permission hooks; camera and location will then be denied by default.
     }
-    final online = _backendOnline;
-    if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Backend connection'),
-        content: Text(
-          !configured
-              ? 'API_BASE_URL is not set. The bundled map and local Saifee Park/Marol routing are available.\n\nSet --dart-define=API_BASE_URL=https://your-api-host to enable remote walking routes and interior downloads.'
-              : online
-              ? 'Backend health check succeeded.'
-              : 'Backend URL is set, but the health check failed. Local map and covered offline routes remain available.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
+    await _loadSite();
+  }
+
+  Future<void> _configureAndroidPermissions() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    final platformController = _controller.platform;
+    if (platformController is! AndroidWebViewController) return;
+
+    await platformController.setMediaPlaybackRequiresUserGesture(false);
+    await platformController.setGeolocationEnabled(true);
+    await platformController.setGeolocationPermissionsPromptCallbacks(
+      onShowPrompt: (request) async {
+        final origin = Uri.tryParse(request.origin);
+        if (origin == null || origin.host.toLowerCase() != _siteUri.host) {
+          return const GeolocationPermissionsResponse(
+            allow: false,
+            retain: false,
+          );
+        }
+
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        final granted =
+            permission == LocationPermission.whileInUse ||
+            permission == LocationPermission.always;
+        return GeolocationPermissionsResponse(allow: granted, retain: granted);
+      },
     );
   }
-}
 
-class _MapPage extends StatefulWidget {
-  const _MapPage({
-    required this.map,
-    required this.destination,
-    required this.onDestination,
-  });
-  final MapData map;
-  final Place? destination;
-  final ValueChanged<Place> onDestination;
+  Future<void> _handleWebPermissionRequest(
+    WebViewPermissionRequest request,
+  ) async {
+    // The page is locked to our HTTPS site. Ask Android for camera permission
+    // only when the user starts the site's AR flow; audio is never required.
+    if (request.types.contains(WebViewPermissionResourceType.camera)) {
+      final result = await permissions.Permission.camera.request();
+      if (result.isGranted) {
+        await request.grant();
+      } else {
+        await request.deny();
+      }
+      return;
+    }
+    await request.deny();
+  }
+
+  Future<void> _loadSite() async {
+    try {
+      await _controller.loadRequest(_siteUri);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loadError = error.toString());
+    }
+  }
+
+  Future<void> _applyMobileWebFixes() async {
+    // 1. Hide the separate Interiors entry/section so only Aerial 3D, Street Walk,
+    //    and AR Nav are shown.
+    // 2. Keep HUD controls (.z-30) and AR Navigation modal/camera overlays above
+    //    3D DomLabels (which use dynamic z-index ~500-1500).
+    // 3. Phones with <=4 GB reported deviceMemory default to 'low' (dpr=1,
+    //    antialias=false), making buildings look blurry. Switch to 'high' once
+    //    mounted so buildings render crisply with antialiasing.
+    const script = '''
+      (() => {
+        const id = 'saifee-mobile-fixes';
+        if (!document.getElementById(id)) {
+          const style = document.createElement('style');
+          style.id = id;
+          style.textContent = [
+            '[data-testid="interiors-button"], [data-testid="interior-section"] { display: none !important; }',
+            '.z-30 { z-index: 2000 !important; }',
+            '[role="dialog"], [aria-label="Set up AR navigation"], div.fixed.inset-0:not(.pointer-events-none) { z-index: 9999 !important; }'
+          ].join('\\n');
+          document.head.appendChild(style);
+        }
+
+        if (!window.__saifeeMobilePerfApplied) {
+          let attempts = 0;
+          const applyHighQuality = () => {
+            attempts += 1;
+            const layersBtn = document.querySelector('button[aria-label="Map Layers"]');
+            if (!layersBtn) {
+              if (attempts < 15) setTimeout(applyHighQuality, 300);
+              return;
+            }
+            window.__saifeeMobilePerfApplied = true;
+            layersBtn.click();
+            requestAnimationFrame(() => {
+              const buttons = Array.from(document.querySelectorAll('button'));
+              const highBtn = buttons.find((b) => b.textContent && b.textContent.trim().toLowerCase() === 'high');
+              if (highBtn) highBtn.click();
+              layersBtn.click();
+            });
+          };
+          applyHighQuality();
+        }
+      })();
+    ''';
+    try {
+      await _controller.runJavaScript(script);
+    } catch (_) {
+      // The website may still be navigating; the next page-finished event
+      // applies the same mobile-only presentation rule.
+    }
+  }
+
+  Future<void> _handleBack() async {
+    if (await _controller.canGoBack()) {
+      await _controller.goBack();
+    } else {
+      await SystemNavigator.pop();
+    }
+  }
+
   @override
-  State<_MapPage> createState() => _MapPageState();
-}
-
-class _MapPageState extends State<_MapPage> {
-  String _query = '';
-  Place? _selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final matches = widget.map.places
-        .where(
-          (place) =>
-              _query.isEmpty ||
-              place.name.toLowerCase().contains(_query.toLowerCase()),
-        )
-        .take(60)
-        .toList();
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-          child: TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Search mapped Saifee Park places',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            onChanged: (value) => setState(() => _query = value),
-          ),
+  Widget build(BuildContext context) => PopScope<Object?>(
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(_handleBack());
+    },
+    child: Scaffold(
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          statusBarColor: Color(0xff020617),
+          statusBarIconBrightness: Brightness.light,
+          systemNavigationBarColor: Color(0xff020617),
+          systemNavigationBarIconBrightness: Brightness.light,
         ),
-        if (_query.isNotEmpty)
-          SizedBox(
-            height: 118,
-            child: ListView.builder(
-              itemCount: matches.length,
-              itemBuilder: (context, i) => ListTile(
-                dense: true,
-                title: Text(matches[i].name),
-                subtitle: Text(matches[i].category),
-                onTap: () {
-                  setState(() {
-                    _selected = matches[i];
-                    _query = '';
-                  });
-                  widget.onDestination(matches[i]);
-                },
-              ),
-            ),
-          ),
-        Expanded(
+        child: SafeArea(
           child: Stack(
             children: [
-              ParkMap(
-                map: widget.map,
-                selectedPlace: _selected?.point ?? widget.destination?.point,
-              ),
-              Positioned(
-                left: 12,
-                right: 12,
-                top: 12,
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Text(
-                      _selected?.name ??
-                          widget.destination?.name ??
-                          'Offline map ? ${widget.map.places.length} named places',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+              WebViewWidget(controller: _controller),
+              if (_progress < 100 && _loadError == null)
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: LinearProgressIndicator(
+                    value: _progress == 0 ? null : _progress / 100,
+                    minHeight: 2,
+                    backgroundColor: Colors.transparent,
+                    color: const Color(0xff0284c7),
                   ),
                 ),
-              ),
+              if (_loadError case final error?)
+                _SiteLoadError(message: error, onRetry: _loadSite),
             ],
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 5),
-          child: Text(
-            '? OpenStreetMap contributors ? Offline extract covers Saifee Park / Marol',
-            style: TextStyle(fontSize: 10),
-          ),
-        ),
-      ],
-    );
-  }
+      ),
+    ),
+  );
 }
 
-class _PlaceSearch extends SearchDelegate<Place?> {
-  _PlaceSearch(this.places);
-  final List<Place> places;
+class _SiteLoadError extends StatelessWidget {
+  const _SiteLoadError({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
   @override
-  List<Widget>? buildActions(BuildContext context) => [
-    IconButton(onPressed: () => query = '', icon: const Icon(Icons.clear)),
-  ];
-  @override
-  Widget? buildLeading(BuildContext context) => IconButton(
-    onPressed: () => close(context, null),
-    icon: const Icon(Icons.arrow_back),
-  );
-  @override
-  Widget buildResults(BuildContext context) => _results(context);
-  @override
-  Widget buildSuggestions(BuildContext context) => _results(context);
-  Widget _results(BuildContext context) {
-    final found = places
-        .where((p) => p.name.toLowerCase().contains(query.toLowerCase()))
-        .take(80)
-        .toList();
-    if (found.isEmpty)
-      return const Center(
-        child: Text('No matching place in the bundled OpenStreetMap data.'),
-      );
-    return ListView.builder(
-      itemCount: found.length,
-      itemBuilder: (context, i) => ListTile(
-        leading: Icon(
-          found[i].isBuilding ? Icons.apartment : Icons.place_outlined,
+  Widget build(BuildContext context) => ColoredBox(
+    color: const Color(0xff020617),
+    child: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.public_off, size: 42, color: Color(0xff38bdf8)),
+            const SizedBox(height: 16),
+            const Text(
+              'Saifee Park 3D could not load',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Check your internet connection and try again.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xffcbd5e1)),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 11, color: Color(0xff94a3b8)),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+          ],
         ),
-        title: Text(found[i].name),
-        subtitle: Text(found[i].category),
-        onTap: () => close(context, found[i]),
       ),
-    );
-  }
+    ),
+  );
 }
