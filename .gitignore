@@ -28,3 +28,18 @@ claude-tools/.venv/
 # interior uploads (user data) and server scratch
 data/interiors/
 server/.tmp/
+
+# Flutter app artifacts
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+android/local.properties
+android/key.properties
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Pods/
+ios/.symlinks/
+ios/Runner/GeneratedPluginRegistrant.*
